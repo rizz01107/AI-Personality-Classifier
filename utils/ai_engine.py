@@ -29,11 +29,33 @@ RECS = {
 }
 
 def preprocess(text):
-    return re.sub(r'[^a-z0-9\s]', ' ', text.lower()).split()
+    # Drop apostrophes first so "can't" -> "cant" and "don't" -> "dont",
+    # matching the keyword lists below.
+    text = re.sub(r"['\u2019]", '', text.lower())
+    return re.sub(r'[^a-z0-9\s]', ' ', text).split()
 
 def _score(words, kmap):
-    scores = {k: sum(1.0 for w in words if w in kws) + random.uniform(.1, .3) for k, kws in kmap.items()}
-    total = sum(scores.values()) or 1.0
+    """Deterministic keyword scoring.
+
+    Previously each category got random.uniform(.1, .3) noise, so the same
+    text produced different scores (and sometimes a different personality
+    type) on every run. Multi-word keywords such as 'cant wait' also never
+    matched, because they were compared against single tokens.
+    """
+    joined = ' ' + ' '.join(words) + ' '
+    scores = {}
+    for label, kws in kmap.items():
+        hits = 0.0
+        for kw in kws:
+            if ' ' in kw:
+                hits += joined.count(' ' + kw + ' ')
+            else:
+                hits += words.count(kw)
+        scores[label] = hits
+    total = sum(scores.values())
+    if not total:
+        # No keyword matched: report an even split rather than inventing one.
+        return {k: round(100 / len(scores), 1) for k in scores}
     return {k: round(v / total * 100, 1) for k, v in scores.items()}
 
 def _confidence(scores):
@@ -92,9 +114,11 @@ CHAT_KB = {
 }
 
 def get_chat_response(message):
-    ml = message.lower()
+    # Match whole words: substring matching made "which" trigger the 'hi'
+    # greeting and "this" do the same.
+    words = set(preprocess(message))
     for key, resp in CHAT_KB.items():
-        if key in ml:
+        if key in words:
             return resp
     tips = [
         "Great question! Try using the Analyze Text feature to get a detailed personality breakdown of any message. 🧠",
